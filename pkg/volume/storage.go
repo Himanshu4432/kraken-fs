@@ -57,20 +57,80 @@ func (v *Volume) Open() error {
 	}
 	v.writePos = pos
 
+	v.idxFile, err = os.OpenFile(v.idxPath, os.O_RDWR|os.O_CREATE, 0644)
+	if err != nil {
+		v.datFile.Close()
+		return fmt.Errorf("failed to open index file %s: %w", v.idxPath, err)
+	}
+
+	if err := v.loadIndex(); err != nil {
+		v.datFile.Close()
+		v.idxFile.Close()
+		return fmt.Errorf("failed to load index: %w", err)
+	}
+
 	return nil
+}
+
+func (v *Volume) loadIndex() error {
+	if _, err := v.idxFile.Seek(0, io.SeekStart); err != nil {
+		return err
+	}
+
+	buf := make([]byte, 16)
+	for {
+		_, err := io.ReadFull(v.idxFile, buf)
+		if err == io.EOF || err == io.ErrUnexpectedEOF {
+			break
+		}
+		if err != nil {
+			return err
+		}
+
+		key := binary.BigEndian.Uint64(buf[0:8])
+		offset := int64(binary.BigEndian.Uint32(buf[8:12])) * 8
+		size := binary.BigEndian.Uint32(buf[12:16])
+
+		if size == 0 {
+			delete(v.Index, key)
+		} else {
+			v.Index[key] = IndexValue{
+				Offset: offset,
+				Size:   size,
+			}
+		}
+	}
+
+	_, err := v.idxFile.Seek(0, io.SeekEnd)
+	return err
+}
+
+func (v *Volume) writeIndex(key uint64, offset int64, size uint32) error {
+	buf := make([]byte, 16)
+	binary.BigEndian.PutUint64(buf[0:8], key)
+	binary.BigEndian.PutUint32(buf[8:12], uint32(offset/8))
+	binary.BigEndian.PutUint32(buf[12:16], size)
+
+	_, err := v.idxFile.Write(buf)
+	return err
 }
 
 func (v *Volume) Close() error {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 
+	var errDat, errIdx error
 	if v.datFile != nil {
-		v.datFile.Close()
+		errDat = v.datFile.Close()
 	}
 	if v.idxFile != nil {
-		v.idxFile.Close()
+		errIdx = v.idxFile.Close()
 	}
-	return nil
+
+	if errDat != nil {
+		return errDat
+	}
+	return errIdx
 }
 
 func (v *Volume) WriteRecord(key uint64, cookie uint32, data []byte) (offset int64, recordSize uint32, err error) {
@@ -96,6 +156,61 @@ func (v *Volume) WriteRecord(key uint64, cookie uint32, data []byte) (offset int
 		return 0, 0, fmt.Errorf("failed to write record data: %w", err)
 	}
 
+	if err := v.writeIndex(key, offset, recordSize); err != nil {
+		return 0, 0, fmt.Errorf("failed to write index entry: %w", err)
+	}
+
+	v.Index[key] = IndexValue{
+		Offset: offset,
+		Size:   recordSize,
+	}
+
 	v.writePos += int64(recordSize)
 	return offset, recordSize, nil
+}
+
+func (v *Volume) ReadRecord(key uint64, cookie uint32) ([]byte, error) {
+	v.mu.RLock()
+	defer v.mu.RUnlock()
+
+	val, exists := v.Index[key]
+	if !exists || val.Size == 0 {
+		return nil, fmt.Errorf("file key %d not found", key)
+	}
+
+	header := make([]byte, 20)
+	if _, err := v.datFile.ReadAt(header, val.Offset); err != nil {
+		return nil, fmt.Errorf("failed to read record header: %w", err)
+	}
+
+	storedCookie := binary.BigEndian.Uint32(header[12:16])
+	if storedCookie != cookie {
+		return nil, fmt.Errorf("cookie mismatch: authentication failed")
+	}
+
+	dataSize := binary.BigEndian.Uint32(header[16:20])
+	data := make([]byte, dataSize)
+
+	if _, err := v.datFile.ReadAt(data, val.Offset+20); err != nil {
+		return nil, fmt.Errorf("failed to read record data payload: %w", err)
+	}
+
+	return data, nil
+}
+
+func (v *Volume) DeleteRecord(key uint64) error {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+
+	val, exists := v.Index[key]
+	if !exists || val.Size == 0 {
+		return fmt.Errorf("file key %d not found or already deleted", key)
+	}
+
+	if err := v.writeIndex(key, 0, 0); err != nil {
+		return fmt.Errorf("failed to write deletion tombstone to index: %w", err)
+	}
+
+	delete(v.Index, key)
+	return nil
 }
