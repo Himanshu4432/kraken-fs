@@ -1,8 +1,12 @@
 package main
 
 import (
+	"bytes"
+	"encoding/json"
 	"flag"
 	"fmt"
+	"io"
+	"net/http"
 	"os"
 )
 
@@ -55,7 +59,35 @@ func handleUploadCmd() {
 		os.Exit(1)
 	}
 
-	fmt.Printf("[Dummy] Uploading %s to filer %s at path %s\n", *file, *filer, *path)
+	data, err := os.ReadFile(*file)
+	if err != nil {
+		fmt.Printf("Failed to read local file %s: %v\n", *file, err)
+		os.Exit(1)
+	}
+
+	targetURL := fmt.Sprintf("%s%s", *filer, *path)
+	resp, err := http.Post(targetURL, "application/octet-stream", bytes.NewReader(data))
+	if err != nil {
+		fmt.Printf("Upload request to Filer failed: %v\n", err)
+		os.Exit(1)
+	}
+	defer resp.Body.Close()
+
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		fmt.Printf("Failed to read response body: %v\n", err)
+		os.Exit(1)
+	}
+
+	if resp.StatusCode != http.StatusOK {
+		fmt.Printf("Filer rejected upload (Status %d): %s\n", resp.StatusCode, string(body))
+		os.Exit(1)
+	}
+
+	var result map[string]interface{}
+	json.Unmarshal(body, &result)
+
+	fmt.Printf("Successfully uploaded %s to %s. FileID (fid): %s\n", *file, *path, result["fid"])
 }
 
 func handleDownloadCmd() {
@@ -72,7 +104,34 @@ func handleDownloadCmd() {
 		os.Exit(1)
 	}
 
-	fmt.Printf("[Dummy] Downloading %s from filer %s to local file %s\n", *path, *filer, *out)
+	targetURL := fmt.Sprintf("%s%s", *filer, *path)
+	resp, err := http.Get(targetURL)
+	if err != nil {
+		fmt.Printf("Download request to Filer failed: %v\n", err)
+		os.Exit(1)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(resp.Body)
+		fmt.Printf("Filer download failed (Status %d): %s\n", resp.StatusCode, string(body))
+		os.Exit(1)
+	}
+
+	outFile, err := os.Create(*out)
+	if err != nil {
+		fmt.Printf("Failed to create local file %s: %v\n", *out, err)
+		os.Exit(1)
+	}
+	defer outFile.Close()
+
+	written, err := io.Copy(outFile, resp.Body)
+	if err != nil {
+		fmt.Printf("Failed to write to local file: %v\n", err)
+		os.Exit(1)
+	}
+
+	fmt.Printf("Successfully downloaded %s to %s (%d bytes)\n", *path, *out, written)
 }
 
 func handleDeleteCmd() {
