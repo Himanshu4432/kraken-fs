@@ -90,6 +90,10 @@ func (vs *VolumeServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodPost:
 		vs.handleUpload(w, r, vol, fileKey, cookie)
+	case http.MethodGet:
+		vs.handleDownload(w, r, vol, fileKey, cookie)
+	case http.MethodDelete:
+		vs.handleDelete(w, r, vol, fileKey, cookie)
 	default:
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 	}
@@ -114,6 +118,38 @@ func (vs *VolumeServer) handleUpload(w http.ResponseWriter, r *http.Request, vol
 	json.NewEncoder(w).Encode(map[string]interface{}{
 		"size":   size,
 		"offset": offset,
+		"status": "ok",
+	})
+}
+
+func (vs *VolumeServer) handleDownload(w http.ResponseWriter, r *http.Request, vol *Volume, key uint64, cookie uint32) {
+	data, err := vol.ReadRecord(key, cookie)
+	if err != nil {
+		http.Error(w, fmt.Sprintf("Failed to retrieve record: %v", err), http.StatusNotFound)
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("Content-Length", strconv.Itoa(len(data)))
+	w.Write(data)
+}
+
+func (vs *VolumeServer) handleDelete(w http.ResponseWriter, r *http.Request, vol *Volume, key uint64, cookie uint32) {
+	_, err := vol.ReadRecord(key, cookie)
+	if err != nil {
+		http.Error(w, fmt.Sprintf("Failed to authenticate or locate record for deletion: %v", err), http.StatusNotFound)
+		return
+	}
+
+	if err := vol.DeleteRecord(key); err != nil {
+		http.Error(w, fmt.Sprintf("Failed to delete record: %v", err), http.StatusInternalServerError)
+		return
+	}
+
+	log.Printf("Deleted record: volume=%d key=%x", vol.ID, key)
+
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]interface{}{
 		"status": "ok",
 	})
 }
