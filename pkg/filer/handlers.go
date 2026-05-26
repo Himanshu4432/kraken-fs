@@ -18,6 +18,8 @@ func (f *Filer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodPost:
 		f.handleUpload(w, r, path)
+	case http.MethodGet:
+		f.handleDownload(w, r, path)
 	default:
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 	}
@@ -128,4 +130,51 @@ func (f *Filer) lookupVolumeServer(volumeID uint32) (string, error) {
 	}
 
 	return lookupResp.Locations[0].URL, nil
+}
+
+func (f *Filer) handleDownload(w http.ResponseWriter, r *http.Request, path string) {
+	entry, err := f.Lookup(path)
+	if err != nil {
+		http.Error(w, fmt.Sprintf("Not found: %v", err), http.StatusNotFound)
+		return
+	}
+
+	if entry.IsDirectory {
+		f.handleList(w, r, entry)
+		return
+	}
+
+	fid, err := models.ParseFileID(entry.FileID)
+	if err != nil {
+		http.Error(w, fmt.Sprintf("Failed to parse FileID: %v", err), http.StatusInternalServerError)
+		return
+	}
+
+	volumeURL, err := f.lookupVolumeServer(fid.VolumeID)
+	if err != nil {
+		http.Error(w, fmt.Sprintf("Failed to locate volume: %v", err), http.StatusInternalServerError)
+		return
+	}
+
+	targetURL := fmt.Sprintf("%s/%d/%016x?cookie=%08x", volumeURL, fid.VolumeID, fid.FileKey, fid.Cookie)
+	volResp, err := http.Get(targetURL)
+	if err != nil {
+		http.Error(w, fmt.Sprintf("Failed to connect to volume server: %v", err), http.StatusBadGateway)
+		return
+	}
+	defer volResp.Body.Close()
+
+	if volResp.StatusCode != http.StatusOK {
+		respBody, _ := io.ReadAll(volResp.Body)
+		http.Error(w, fmt.Sprintf("Volume server error (status %d): %s", volResp.StatusCode, string(respBody)), http.StatusInternalServerError)
+		return
+	}
+
+	w.Header().Set("Content-Type", volResp.Header.Get("Content-Type"))
+	w.Header().Set("Content-Length", volResp.Header.Get("Content-Length"))
+	io.Copy(w, volResp.Body)
+}
+
+func (f *Filer) handleList(w http.ResponseWriter, r *http.Request, entry *FilerEntry) {
+	http.Error(w, "Directory listing not implemented yet", http.StatusNotImplemented)
 }
