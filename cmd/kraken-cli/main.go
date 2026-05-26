@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"strings"
 )
 
 func main() {
@@ -147,7 +148,27 @@ func handleDeleteCmd() {
 		os.Exit(1)
 	}
 
-	fmt.Printf("[Dummy] Deleting %s from filer %s\n", *path, *filer)
+	targetURL := fmt.Sprintf("%s%s", *filer, *path)
+	req, err := http.NewRequest(http.MethodDelete, targetURL, nil)
+	if err != nil {
+		fmt.Printf("Failed to construct delete request: %v\n", err)
+		os.Exit(1)
+	}
+
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		fmt.Printf("Delete request to Filer failed: %v\n", err)
+		os.Exit(1)
+	}
+	defer resp.Body.Close()
+
+	body, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusOK {
+		fmt.Printf("Filer rejected deletion (Status %d): %s\n", resp.StatusCode, string(body))
+		os.Exit(1)
+	}
+
+	fmt.Printf("Successfully deleted %s from KrakenFS\n", *path)
 }
 
 func handleListCmd() {
@@ -157,7 +178,56 @@ func handleListCmd() {
 
 	listCmd.Parse(os.Args[2:])
 
-	fmt.Printf("[Dummy] Listing path %s from filer %s\n", *path, *filer)
+	targetURL := fmt.Sprintf("%s%s", *filer, *path)
+	if !strings.HasSuffix(targetURL, "/") {
+		targetURL += "/"
+	}
+
+	resp, err := http.Get(targetURL)
+	if err != nil {
+		fmt.Printf("List request to Filer failed: %v\n", err)
+		os.Exit(1)
+	}
+	defer resp.Body.Close()
+
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		fmt.Printf("Failed to read response body: %v\n", err)
+		os.Exit(1)
+	}
+
+	if resp.StatusCode != http.StatusOK {
+		fmt.Printf("Filer list failed (Status %d): %s\n", resp.StatusCode, string(body))
+		os.Exit(1)
+	}
+
+	var result struct {
+		Path     string `json:"path"`
+		Children []struct {
+			Name        string `json:"name"`
+			IsDirectory bool   `json:"is_dir"`
+			FileID      string `json:"fid,omitempty"`
+		} `json:"children"`
+	}
+
+	if err := json.Unmarshal(body, &result); err != nil {
+		fmt.Printf("Failed to parse list response JSON: %v\n", err)
+		os.Exit(1)
+	}
+
+	fmt.Printf("Directory Listing for %s:\n", result.Path)
+	if len(result.Children) == 0 {
+		fmt.Println("  (empty)")
+		return
+	}
+
+	for _, child := range result.Children {
+		if child.IsDirectory {
+			fmt.Printf("  [DIR]  %s/\n", child.Name)
+		} else {
+			fmt.Printf("  [FILE] %s  (fid: %s)\n", child.Name, child.FileID)
+		}
+	}
 }
 
 func handleStatusCmd() {
@@ -166,5 +236,49 @@ func handleStatusCmd() {
 
 	statusCmd.Parse(os.Args[2:])
 
-	fmt.Printf("[Dummy] Checking status of master at %s\n", *master)
+	targetURL := fmt.Sprintf("%s/dir/status", *master)
+	resp, err := http.Get(targetURL)
+	if err != nil {
+		fmt.Printf("Status request to Master failed: %v\n", err)
+		os.Exit(1)
+	}
+	defer resp.Body.Close()
+
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		fmt.Printf("Failed to read response body: %v\n", err)
+		os.Exit(1)
+	}
+
+	if resp.StatusCode != http.StatusOK {
+		fmt.Printf("Master status request failed (Status %d): %s\n", resp.StatusCode, string(body))
+		os.Exit(1)
+	}
+
+	var status struct {
+		VolumeServers []struct {
+			URL     string `json:"url"`
+			Volumes []struct {
+				VolumeID uint32 `json:"volumeId"`
+				Size     uint64 `json:"size"`
+			} `json:"volumes"`
+		} `json:"volumeServers"`
+		TotalVolumes int `json:"totalVolumes"`
+	}
+
+	if err := json.Unmarshal(body, &status); err != nil {
+		fmt.Printf("Failed to parse status JSON: %v\n", err)
+		os.Exit(1)
+	}
+
+	fmt.Printf("KrakenFS Cluster Status:\n")
+	fmt.Printf("  Total Volumes: %d\n", status.TotalVolumes)
+	fmt.Printf("  Active Volume Servers: %d\n", len(status.VolumeServers))
+	for _, vs := range status.VolumeServers {
+		fmt.Printf("  - Server URL: %s\n", vs.URL)
+		fmt.Printf("    Volumes (%d):\n", len(vs.Volumes))
+		for _, vol := range vs.Volumes {
+			fmt.Printf("      * Volume ID: %d, Data Size: %d bytes\n", vol.VolumeID, vol.Size)
+		}
+	}
 }
