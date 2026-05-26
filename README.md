@@ -106,29 +106,37 @@ This architecture allows KrakenFS to load the entire index into memory (16 bytes
 
 To launch a simple local KrakenFS cluster:
 
-1. **Start Master Server**:
-   ```bash
-   go run cmd/krakenmaster/main.go -port=9333
+1. **Launch the entire cluster using PowerShell**:
+   ```powershell
+   ./start_cluster.ps1
    ```
+   This script will automatically start:
+   - A **Master server** on port `9333`
+   - **Volume Server 1** on port `8080` (hosting volumes `1` and `2`)
+   - **Volume Server 2** on port `8081` (hosting volumes `3` and `4`)
+   - A **Filer Server** on port `8888` (storing metadata in `./metadata.json`)
 
-2. **Start Volume Server**:
-   ```bash
-   go run cmd/krakenvolume/main.go -port=8080 -master=http://localhost:9333 -volumes=1,2,3 -dir=./data
-   ```
-
-3. **Start Filer Server**:
-   ```bash
-   go run cmd/krakenfiler/main.go -port=8888 -master=http://localhost:9333
-   ```
-
-4. **Use CLI**:
+2. **Interact with the cluster using the CLI**:
    ```bash
    # Upload a file
-   go run cmd/kraken-cli/main.go upload -filer=http://localhost:8888 -file=photo.jpg -path=/photos/vacation.jpg
+   go run cmd/kraken-cli/main.go upload -filer=http://localhost:8888 -file=sample.txt -path=/docs/notes.txt
 
-   # Download a file
-   go run cmd/kraken-cli/main.go download -filer=http://localhost:8888 -path=/photos/vacation.jpg -out=downloaded.jpg
+   # Download the file
+   go run cmd/kraken-cli/main.go download -filer=http://localhost:8888 -path=/docs/notes.txt -out=downloaded.txt
 
-   # List files
-   go run cmd/kraken-cli/main.go list -filer=http://localhost:8888 -path=/photos
+   # List the directory contents
+   go run cmd/kraken-cli/main.go list -filer=http://localhost:8888 -path=/docs
+
+   # Delete a file
+   go run cmd/kraken-cli/main.go delete -filer=http://localhost:8888 -path=/docs/notes.txt
+
+   # Check the cluster health status
+   go run cmd/kraken-cli/main.go status -master=http://localhost:9333
    ```
+
+---
+
+## Concurrency Safety & Limits
+
+- **Thread-Safety**: All file offset calculations, write indexing, and directory metadata edits are wrapped in standard Go `sync.RWMutex` locks.
+- **Volume Size Protection**: Individual volumes have a maximum size limit of `8 GB` (`MaxVolumeSize` constant) configured inside the storage engine to prevent disk storage overflow.
