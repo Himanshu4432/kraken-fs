@@ -7,16 +7,17 @@ It is designed to store billions of files efficiently by separating metadata man
 ## High-Level Architecture
 
 ```
-                 +-------------------+
-                 |     Kraken CLI    |
-                 +---------+---------+
-                           |
-            +--------------+--------------+
-            |                             |
-    (Filer API)                     (Master API)
-            v                             v
-  +------------------+           +------------------+
-  |   Kraken Filer   +---------->+   Kraken Master  |
+                 +-------------------+          +---------------------------+
+                 |     Kraken CLI    |          | Kraken Windows Client C++ |
+                 |     (Go CLI)      |          | (CfAPI / Windows Explorer)|
+                 +---------+---------+          +-------------+-------------+
+                           |                                  |
+            +--------------+--------------+                   |
+            |                             |                   |
+    (Filer API)                     (Master API)      (Direct TLS / CfAPI)
+            v                             v                   |
+  +------------------+           +------------------+         |
+  |   Kraken Filer   +---------->+   Kraken Master  |<--------+
   +--------+---------+           +--------+---------+
            |                              ^
            | (Direct HTTP Upload/Download)| (Heartbeat / Registration)
@@ -48,6 +49,11 @@ It is designed to store billions of files efficiently by separating metadata man
 4. **Kraken CLI (`kraken-cli`)**
    - User-facing command-line interface to interact with the Filer, Master, and Volume servers.
    - Supports operations like upload, download, deletion, directory listings, and status verification.
+
+5. **Kraken Windows Sync Client (`windows-client/`)**
+   - Windows-native **C++20** Cloud Files sync client.
+   - Runs as a Windows Service and exposes KrakenFS objects inside **Windows Explorer** using the **Windows Cloud Files API (`CfAPI`)**.
+   - Features on-demand lazy hydration/dehydration, resumable chunked transfers with exponential backoff, crash-safe SQLite WAL metadata, DPAPI credential security, TLS/mTLS, ETW telemetry, and **NeuralCache** predictive on-device caching.
 
 ---
 
