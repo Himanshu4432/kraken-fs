@@ -1,0 +1,317 @@
+#pragma once
+
+#include <windows.h>
+#include <cstdint>
+
+#if __has_include(<cfapi.h>)
+#include <cfapi.h>
+#else
+
+// Cloud Files API Fallback Definitions for compilers lacking Windows 10 SDK 1709+ cfapi.h
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef HANDLE CF_CONNECTION_KEY;
+typedef LARGE_INTEGER CF_REQUEST_KEY;
+typedef LARGE_INTEGER CF_TRANSFER_KEY;
+typedef const void* PCORRELATION_VECTOR;
+typedef DWORD CF_CALLBACK_DEHYDRATION_REASON;
+typedef DWORD CF_CALLBACK_CANCEL_FLAGS;
+
+typedef enum CF_IN_SYNC_STATE {
+    CF_IN_SYNC_STATE_NOT_IN_SYNC = 0,
+    CF_IN_SYNC_STATE_IN_SYNC = 1
+} CF_IN_SYNC_STATE;
+
+typedef enum CF_PLACEHOLDER_CREATE_FLAGS {
+    CF_PLACEHOLDER_CREATE_FLAG_NONE = 0x00000000,
+    CF_PLACEHOLDER_CREATE_FLAG_NO_PURGE = 0x00000001,
+    CF_PLACEHOLDER_CREATE_FLAG_MARK_IN_SYNC = 0x00000002,
+    CF_PLACEHOLDER_CREATE_FLAG_DEVIATE_IN_SYNC = 0x00000004,
+    CF_PLACEHOLDER_CREATE_FLAG_SUPERSEDE = 0x00000008,
+    CF_PLACEHOLDER_CREATE_FLAG_DISABLE_PIN = 0x00000010
+} CF_PLACEHOLDER_CREATE_FLAGS;
+
+typedef enum CF_SYNC_PROVIDER_STATUS {
+    CF_PROVIDER_STATUS_DISCONNECTED = 0,
+    CF_PROVIDER_STATUS_IDLE = 1,
+    CF_PROVIDER_STATUS_POPULATING = 2,
+    CF_PROVIDER_STATUS_DOWNLOADING = 3,
+    CF_PROVIDER_STATUS_UPLOADING = 4,
+    CF_PROVIDER_STATUS_ERROR = 5
+} CF_SYNC_PROVIDER_STATUS;
+
+typedef enum CF_CALLBACK_TYPE {
+    CF_CALLBACK_TYPE_FETCH_DATA = 0,
+    CF_CALLBACK_TYPE_VALIDATE_DATA = 1,
+    CF_CALLBACK_TYPE_CANCEL_FETCH_DATA = 2,
+    CF_CALLBACK_TYPE_FETCH_PLACEHOLDERS = 3,
+    CF_CALLBACK_TYPE_CANCEL_FETCH_PLACEHOLDERS = 4,
+    CF_CALLBACK_TYPE_NOTIFY_FILE_OPEN_COMPLETION = 5,
+    CF_CALLBACK_TYPE_NOTIFY_FILE_CLOSE_COMPLETION = 6,
+    CF_CALLBACK_TYPE_NOTIFY_DEHYDRATE = 7,
+    CF_CALLBACK_TYPE_NOTIFY_DEHYDRATE_COMPLETION = 8,
+    CF_CALLBACK_TYPE_NOTIFY_DELETE = 9,
+    CF_CALLBACK_TYPE_NOTIFY_DELETE_COMPLETION = 10,
+    CF_CALLBACK_TYPE_NOTIFY_RENAME = 11,
+    CF_CALLBACK_TYPE_NOTIFY_RENAME_COMPLETION = 12,
+    CF_CALLBACK_TYPE_NONE = 0xffffffff
+} CF_CALLBACK_TYPE;
+
+typedef struct CF_FS_METADATA {
+    FILETIME BasicInfo_FileAttributes;
+    FILETIME BasicInfo_CreationTime;
+    FILETIME BasicInfo_LastAccessTime;
+    FILETIME BasicInfo_LastWriteTime;
+    FILETIME BasicInfo_ChangeTime;
+    LARGE_INTEGER FileSize;
+} CF_FS_METADATA;
+
+typedef struct CF_PLACEHOLDER_CREATE_INFO {
+    LPCWSTR RelativeFileName;
+    CF_FS_METADATA FsMetadata;
+    LPCVOID FileIdentity;
+    DWORD FileIdentityLength;
+    CF_PLACEHOLDER_CREATE_FLAGS Flags;
+    HRESULT Result;
+    USN CreateUsn;
+} CF_PLACEHOLDER_CREATE_INFO;
+
+typedef struct CF_PROCESS_INFO {
+    DWORD StructSize;
+    DWORD ProcessId;
+    PCWSTR ImageFileName;
+    PCWSTR CommandLine;
+    DWORD SessionId;
+} CF_PROCESS_INFO;
+
+typedef struct CF_CALLBACK_INFO {
+    DWORD StructSize;
+    CF_CONNECTION_KEY ConnectionKey;
+    LPVOID CallbackContext;
+    PCWSTR VolumeGuidName;
+    PCWSTR VolumeDosName;
+    DWORD VolumeSerialNumber;
+    LARGE_INTEGER SyncRootFileId;
+    LPCVOID SyncRootIdentity;
+    DWORD SyncRootIdentityLength;
+    LARGE_INTEGER FileId;
+    LARGE_INTEGER FileSize;
+    LPCVOID FileIdentity;
+    DWORD FileIdentityLength;
+    PCWSTR NormalizedPath;
+    CF_TRANSFER_KEY TransferKey;
+    UCHAR PriorityHint;
+    PCORRELATION_VECTOR CorrelationVector;
+    CF_PROCESS_INFO* ProcessInfo;
+    CF_REQUEST_KEY RequestKey;
+} CF_CALLBACK_INFO;
+
+typedef struct CF_CALLBACK_PARAMETERS {
+    DWORD ParamSize;
+    union {
+        struct {
+            LARGE_INTEGER RequiredFileOffset;
+            LARGE_INTEGER RequiredLength;
+            LARGE_INTEGER OptionalFileOffset;
+            LARGE_INTEGER OptionalLength;
+            LARGE_INTEGER LastDehydrationTime;
+            CF_CALLBACK_DEHYDRATION_REASON LastDehydrationReason;
+        } FetchData;
+        struct {
+            CF_CALLBACK_CANCEL_FLAGS Flags;
+            union {
+                struct {
+                    LARGE_INTEGER FileOffset;
+                    LARGE_INTEGER Length;
+                } FetchData;
+            } DUMMYUNIONNAME;
+        } Cancel;
+    } DUMMYUNIONNAME;
+} CF_CALLBACK_PARAMETERS;
+
+typedef void (CALLBACK *CF_CALLBACK)(
+    const CF_CALLBACK_INFO *CallbackInfo,
+    const CF_CALLBACK_PARAMETERS *CallbackParameters
+);
+
+typedef struct CF_CALLBACK_REGISTRATION {
+    CF_CALLBACK_TYPE Type;
+    CF_CALLBACK Callback;
+} CF_CALLBACK_REGISTRATION;
+
+#define CF_CALLBACK_REGISTRATION_END { CF_CALLBACK_TYPE_NONE, NULL }
+
+typedef enum CF_OPERATION_TYPE {
+    CF_OPERATION_TYPE_TRANSFER_DATA = 0,
+    CF_OPERATION_TYPE_RETRIEVE_DATA = 1,
+    CF_OPERATION_TYPE_ACK_DATA = 2,
+    CF_OPERATION_TYPE_RESTART_HYDRATION = 3,
+    CF_OPERATION_TYPE_TRANSFER_PLACEHOLDERS = 4,
+    CF_OPERATION_TYPE_ACK_DEHYDRATE = 5,
+    CF_OPERATION_TYPE_ACK_DELETE = 6,
+    CF_OPERATION_TYPE_ACK_RENAME = 7
+} CF_OPERATION_TYPE;
+
+typedef struct CF_OPERATION_INFO {
+    DWORD StructSize;
+    CF_OPERATION_TYPE Type;
+    CF_CONNECTION_KEY ConnectionKey;
+    CF_TRANSFER_KEY TransferKey;
+    const CF_REQUEST_KEY *RequestKey;
+} CF_OPERATION_INFO;
+
+typedef struct CF_OPERATION_PARAMETERS {
+    DWORD ParamSize;
+    union {
+        struct {
+            DWORD Flags;
+            HRESULT CompletionStatus;
+            LPCVOID Buffer;
+            LARGE_INTEGER Offset;
+            LARGE_INTEGER Length;
+        } TransferData;
+        struct {
+            DWORD Flags;
+            HRESULT CompletionStatus;
+        } AckDehydrate;
+    } DUMMYUNIONNAME;
+} CF_OPERATION_PARAMETERS;
+
+#define CF_OPERATION_TRANSFER_DATA_FLAG_NONE 0x00000000
+
+typedef enum CF_REGISTER_FLAGS {
+    CF_REGISTER_FLAG_NONE = 0x00000000,
+    CF_REGISTER_FLAG_UPDATE = 0x00000001,
+    CF_REGISTER_FLAG_DISABLE_ON_DEMAND_POPULATION_ON_ROOT = 0x00000002,
+    CF_REGISTER_FLAG_MARK_IN_SYNC_ON_ROOT = 0x00000004
+} CF_REGISTER_FLAGS;
+
+typedef enum CF_HYDRATION_POLICY_PRIMARY {
+    CF_HYDRATION_POLICY_PARTIAL = 0,
+    CF_HYDRATION_POLICY_PROGRESSIVE = 1,
+    CF_HYDRATION_POLICY_FULL = 2,
+    CF_HYDRATION_POLICY_ALWAYS_FULL = 3
+} CF_HYDRATION_POLICY_PRIMARY;
+
+typedef enum CF_HYDRATION_POLICY_MODIFIER {
+    CF_HYDRATION_POLICY_MODIFIER_NONE = 0x0000,
+    CF_HYDRATION_POLICY_MODIFIER_VALIDATION_REQUIRED = 0x0001,
+    CF_HYDRATION_POLICY_MODIFIER_STREAMING_ALLOWED = 0x0002,
+    CF_HYDRATION_POLICY_MODIFIER_AUTO_DEHYDRATION_ALLOWED = 0x0004
+} CF_HYDRATION_POLICY_MODIFIER;
+
+typedef struct CF_HYDRATION_POLICY {
+    CF_HYDRATION_POLICY_PRIMARY Primary;
+    CF_HYDRATION_POLICY_MODIFIER Modifier;
+} CF_HYDRATION_POLICY;
+
+typedef enum CF_POPULATION_POLICY_PRIMARY {
+    CF_POPULATION_POLICY_PARTIAL = 0,
+    CF_POPULATION_POLICY_FULL = 1,
+    CF_POPULATION_POLICY_ALWAYS_FULL = 2
+} CF_POPULATION_POLICY_PRIMARY;
+
+typedef enum CF_POPULATION_POLICY_MODIFIER {
+    CF_POPULATION_POLICY_MODIFIER_NONE = 0x0000
+} CF_POPULATION_POLICY_MODIFIER;
+
+typedef struct CF_POPULATION_POLICY {
+    CF_POPULATION_POLICY_PRIMARY Primary;
+    CF_POPULATION_POLICY_MODIFIER Modifier;
+} CF_POPULATION_POLICY;
+
+typedef struct CF_SYNC_POLICIES {
+    DWORD StructSize;
+    CF_HYDRATION_POLICY Hydration;
+    CF_POPULATION_POLICY Population;
+    DWORD InSyncPolicy;
+    DWORD HardLinkPolicy;
+    DWORD PlaceholderManagementPolicy;
+} CF_SYNC_POLICIES;
+
+typedef struct CF_SYNC_REGISTRATION {
+    DWORD StructSize;
+    LPCWSTR ProviderName;
+    LPCWSTR ProviderVersion;
+    LPCVOID SyncRootIdentity;
+    DWORD SyncRootIdentityLength;
+    LPCVOID FileIdentity;
+    DWORD FileIdentityLength;
+    GUID ProviderId;
+} CF_SYNC_REGISTRATION;
+
+typedef enum CF_CONNECT_FLAGS {
+    CF_CONNECT_FLAG_NONE = 0x00000000,
+    CF_CONNECT_FLAG_REQUIRE_PROCESS_INFO = 0x00000002,
+    CF_CONNECT_FLAG_REQUIRE_FULL_FILE_PATH = 0x00000004,
+    CF_CONNECT_FLAG_BLOCK_SELF_IMPLICIT_HYDRATION = 0x00000008
+} CF_CONNECT_FLAGS;
+
+typedef enum CF_SET_IN_SYNC_FLAGS {
+    CF_SET_IN_SYNC_FLAG_NONE = 0x00000000
+} CF_SET_IN_SYNC_FLAGS;
+
+typedef enum CF_DEHYDRATE_FLAGS {
+    CF_DEHYDRATE_FLAG_NONE = 0x00000000,
+    CF_DEHYDRATE_FLAG_BACKGROUND = 0x00000001
+} CF_DEHYDRATE_FLAGS;
+
+// Function signatures from cfsapi.dll
+HRESULT WINAPI CfRegisterSyncRoot(
+    LPCWSTR SyncRootPath,
+    const CF_SYNC_REGISTRATION *Registration,
+    const CF_SYNC_POLICIES *Policies,
+    CF_REGISTER_FLAGS RegisterFlags
+);
+
+HRESULT WINAPI CfUnregisterSyncRoot(
+    LPCWSTR SyncRootPath
+);
+
+HRESULT WINAPI CfConnectSyncRoot(
+    LPCWSTR SyncRootPath,
+    const CF_CALLBACK_REGISTRATION *CallbackTable,
+    LPCVOID CallbackContext,
+    CF_CONNECT_FLAGS ConnectFlags,
+    CF_CONNECTION_KEY *ConnectionKey
+);
+
+HRESULT WINAPI CfDisconnectSyncRoot(
+    CF_CONNECTION_KEY ConnectionKey
+);
+
+HRESULT WINAPI CfCreatePlaceholders(
+    LPCWSTR BaseDirectoryPath,
+    CF_PLACEHOLDER_CREATE_INFO *PlaceholderArray,
+    DWORD PlaceholderCount,
+    CF_PLACEHOLDER_CREATE_FLAGS CreateFlags,
+    PDWORD EntriesProcessed
+);
+
+HRESULT WINAPI CfSetInSyncState(
+    HANDLE FileHandle,
+    CF_IN_SYNC_STATE InSyncState,
+    CF_SET_IN_SYNC_FLAGS InSyncFlags,
+    USN *InSyncUsn
+);
+
+HRESULT WINAPI CfDehydratePlaceholder(
+    HANDLE FileHandle,
+    LARGE_INTEGER StartingOffset,
+    LARGE_INTEGER Length,
+    CF_DEHYDRATE_FLAGS DehydrateFlags,
+    LPOVERLAPPED Overlapped
+);
+
+HRESULT WINAPI CfExecute(
+    const CF_OPERATION_INFO *OpInfo,
+    CF_OPERATION_PARAMETERS *OpParams
+);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif
